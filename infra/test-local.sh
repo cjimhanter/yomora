@@ -4,6 +4,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 cleanup() {
+  if [[ -d "$work/infra" ]]; then
+    rm "$work/infra/check-expo.sh" "$work/apps/mobile/node_modules/.bin/expo"
+    rmdir "$work/infra" "$work/apps/mobile/node_modules/.bin" "$work/apps/mobile/node_modules" "$work/apps/mobile" "$work/apps"
+  fi
   rm "$work/bin/"*
   rmdir "$work/bin" "$work"
 }
@@ -96,3 +100,21 @@ EXPECTED
 check_setup 1 1 > "$work/bin/output" 2>&1
 grep -q "all predefined address pools" "$work/bin/output"
 echo "Docker setup checks passed."
+
+# Simulate a Metro startup failure. No HTTP server or Expo account is needed.
+mkdir -p "$work/infra" "$work/apps/mobile/node_modules/.bin"
+cp infra/check-expo.sh "$work/infra/"
+cat > "$work/apps/mobile/node_modules/.bin/expo" <<'STUB'
+#!/bin/bash
+[[ " $* " == *" --localhost "* && " $* " != *" --offline "* ]] || exit 64
+exit 41
+STUB
+printf '#!/bin/bash\nexit 7\n' > "$work/bin/curl"
+chmod +x "$work/bin/curl" "$work/apps/mobile/node_modules/.bin/expo"
+status=0
+PATH="$work/bin:$PATH" timeout 5 /bin/bash "$work/infra/check-expo.sh" || status=$?
+if [[ $status != 41 ]]; then
+  echo "Expected Expo's exit code 41, got $status." >&2
+  exit 1
+fi
+echo "Expo startup check passed."

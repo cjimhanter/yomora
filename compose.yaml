@@ -1,0 +1,61 @@
+x-postgres: &postgres
+  image: postgres:18-alpine
+  healthcheck:
+    test:
+      [
+        "CMD-SHELL",
+        'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"',
+      ]
+    interval: 2s
+    timeout: 3s
+    retries: 20
+
+services:
+  db:
+    <<: *postgres
+    environment: &db-environment
+      POSTGRES_USER: ${POSTGRES_USER:-yomora}
+      POSTGRES_DB: ${POSTGRES_DB:-yomora}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+
+  api:
+    profiles: [api]
+    build: ./apps/api
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      <<: *db-environment
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      ENABLE_PROBES: "false"
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/ready', timeout=4).close()"
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  test-db:
+    <<: *postgres
+    profiles: [test]
+    environment:
+      POSTGRES_USER: yomora_test
+      POSTGRES_DB: yomora_test
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:5433:5432"
+    tmpfs:
+      - /var/lib/postgresql
+
+volumes:
+  pgdata:

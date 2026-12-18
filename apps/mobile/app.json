@@ -1,0 +1,11 @@
+{
+  "expo": {
+    "name": "Yomora",
+    "slug": "yomora",
+    "scheme": "yomora",
+    "version": "0.1.0",
+    "platforms": ["ios", "android"],
+    "userInterfaceStyle": "automatic",
+    "plugins": ["expo-router"]
+  }
+}

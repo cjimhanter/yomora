@@ -1,0 +1,75 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          python-version: "3.12"
+          enable-cache: false
+      - name: Check the local Docker installer without installing packages
+        run: bash infra/test-local.sh
+      - name: Create a temporary database password
+        run: |
+          password="$(openssl rand -hex 32)"
+          echo "::add-mask::$password"
+          echo "POSTGRES_PASSWORD=$password" >> "$GITHUB_ENV"
+      - name: Start PostgreSQL
+        run: |
+          docker compose --profile api --profile test config --quiet
+          docker compose --profile test up -d --wait db test-db
+      - name: Install and check the API
+        working-directory: apps/api
+        run: |
+          uv sync --locked
+          uv run ruff check .
+          uv run ruff format --check .
+          uv run pytest
+          uv run tortoise sqlmigrate models 0001_initial
+          uv run tortoise migrate
+      - name: Call the running API with the mobile client
+        run: bash infra/check-live.sh
+      - name: Check the API container
+        run: |
+          docker compose --profile api up --build --wait api
+          node packages/api-client/tests/live.mjs
+      - name: Stop services
+        if: always()
+        run: docker compose --profile api --profile test down
+
+  mobile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+      - run: pnpm format:check
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm --filter @yomora/mobile exec expo install --check
+      - run: bash infra/check-expo.sh
+      - run: pnpm --filter @yomora/mobile bundle
